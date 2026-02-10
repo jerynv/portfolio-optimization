@@ -146,6 +146,30 @@ function App() {
         return copy;
     }, [pivoted, sortCol, sortDir]);
 
+    // Calculate annualized log returns per ticker
+    const annualizedReturns = useMemo(() => {
+        const factor = interval === "1mo" ? 12 : 252;
+        const results = {};
+        for (const tk of tickers) {
+            const prices = data
+                .filter((r) => r.ticker === tk)
+                .sort((a, b) => a.date.localeCompare(b.date))
+                .map((r) => r.adjClose);
+            if (prices.length < 2) {
+                results[tk] = { avgLogReturn: 0, annualized: 0, periods: 0 };
+                continue;
+            }
+            let sum = 0;
+            const n = prices.length - 1;
+            for (let i = 1; i <= n; i++) {
+                sum += Math.log(prices[i] / prices[i - 1]);
+            }
+            const avg = sum / n;
+            results[tk] = { avgLogReturn: avg, annualized: avg * factor, periods: n };
+        }
+        return results;
+    }, [data, tickers, interval]);
+
     const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
     const currentPage = Math.min(page, totalPages);
     const paged = sorted.slice((currentPage - 1) * pageSize, currentPage * pageSize);
@@ -233,116 +257,154 @@ function App() {
                 </div>
             )}
 
-            <div className="table-container">
-                {data.length === 0 && !loading ? (
-                    <div className="empty-state">
-                        <div className="icon">&#x1F4C8;</div>
-                        <h3>No data yet</h3>
-                        <p>Add a ticker symbol above to get started</p>
-                    </div>
-                ) : loading && data.length === 0 ? (
-                    <div className="loading">
-                        <div className="spinner" />
-                        <p>Fetching data...</p>
-                    </div>
-                ) : (
-                    <>
-                        <div className="table-scroll">
-                            <table>
-                                <thead>
-                                    <tr>
-                                        {[
-                                            { key: "date", label: "Date" },
-                                            { key: "ticker", label: "Ticker" },
-                                            { key: "adjClose", label: "Adj Close" },
-                                            { key: "change", label: "Daily Change" },
-                                        ].map((col) => (
-                                            <th key={col.key} onClick={() => handleSort(col.key)} className={sortCol === col.key ? "sorted" : ""}>
-                                                {col.label}
-                                                {sortCol === col.key && <span className="sort-arrow">{sortDir === "asc" ? "▲" : "▼"}</span>}
-                                            </th>
-                                        ))}
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {paged.map((row, i) => {
-                                        const change = getChange(row, data);
-                                        return (
-                                            <tr key={`${row.ticker}-${row.date}-${i}`}>
-                                                <td>{row.date}</td>
-                                                <td>{row.ticker}</td>
-                                                <td className="price">${row.adjClose.toFixed(2)}</td>
-                                                <td className={change > 0 ? "positive" : change < 0 ? "negative" : ""}>
-                                                    {change !== 0 ? `${change > 0 ? "+" : ""}${change.toFixed(2)}%` : "—"}
-                                                </td>
+            <div className="main-content">
+                <div className="table-container">
+                    {data.length === 0 && !loading ? (
+                        <div className="empty-state">
+                            <div className="icon">&#x1F4C8;</div>
+                            <h3>No data yet</h3>
+                            <p>Add a ticker symbol above to get started</p>
+                        </div>
+                    ) : loading && data.length === 0 ? (
+                        <div className="loading">
+                            <div className="spinner" />
+                            <p>Fetching data...</p>
+                        </div>
+                    ) : (
+                        <>
+                            <div className="table-scroll">
+                                <table>
+                                    <thead>
+                                        {tickers.length > 1 && (
+                                            <tr>
+                                                <th rowSpan="1" />
+                                                <th colSpan={tickers.length} className="group-header">
+                                                    Close Adjusted
+                                                </th>
                                             </tr>
-                                        );
-                                    })}
-                                </tbody>
-                            </table>
+                                        )}
+                                        <tr>
+                                            <th onClick={() => handleSort("date")} className={sortCol === "date" ? "sorted" : ""}>
+                                                Date
+                                                {sortCol === "date" && <span className="sort-arrow">{sortDir === "asc" ? "▲" : "▼"}</span>}
+                                            </th>
+                                            {tickers.map((tk) => (
+                                                <th key={tk} onClick={() => handleSort(tk)} className={sortCol === tk ? "sorted" : ""}>
+                                                    {tk}
+                                                    {sortCol === tk && <span className="sort-arrow">{sortDir === "asc" ? "▲" : "▼"}</span>}
+                                                </th>
+                                            ))}
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {paged.map((row) => (
+                                            <tr key={row.date}>
+                                                <td>{row.date}</td>
+                                                {tickers.map((tk) => (
+                                                    <td key={tk} className="price">
+                                                        {row[tk] != null ? `$${row[tk].toFixed(2)}` : "—"}
+                                                    </td>
+                                                ))}
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            <div className="pagination">
+                                <div className="page-size">
+                                    <label>Rows:</label>
+                                    <select
+                                        value={pageSize}
+                                        onChange={(e) => {
+                                            setPageSize(Number(e.target.value));
+                                            setPage(1);
+                                        }}
+                                    >
+                                        {ROWS_OPTIONS.map((n) => (
+                                            <option key={n} value={n}>
+                                                {n}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+
+                                <div className="info">
+                                    {(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, sorted.length)} of {sorted.length} rows
+                                </div>
+
+                                <div className="controls">
+                                    <button onClick={() => setPage(1)} disabled={currentPage <= 1} title="First">
+                                        «
+                                    </button>
+                                    <button onClick={() => setPage((p) => p - 1)} disabled={currentPage <= 1} title="Previous">
+                                        ‹
+                                    </button>
+                                    {pageNumbers.map((n, i) =>
+                                        n === "..." ? (
+                                            <span key={`dots-${i}`} style={{ color: "var(--text-muted)", padding: "0 4px" }}>
+                                                …
+                                            </span>
+                                        ) : (
+                                            <button key={n} className={n === currentPage ? "active" : ""} onClick={() => setPage(n)}>
+                                                {n}
+                                            </button>
+                                        ),
+                                    )}
+                                    <button onClick={() => setPage((p) => p + 1)} disabled={currentPage >= totalPages} title="Next">
+                                        ›
+                                    </button>
+                                    <button onClick={() => setPage(totalPages)} disabled={currentPage >= totalPages} title="Last">
+                                        »
+                                    </button>
+                                </div>
+                            </div>
+                        </>
+                    )}
+                </div>
+
+                {tickers.length > 0 && Object.keys(annualizedReturns).length > 0 && (
+                    <div className="results-panel">
+                        <h3>Annualized Log Returns</h3>
+                        <p className="results-subtitle">
+                            ln(t₁/t₀) averaged, × {interval === "1mo" ? "12" : "252"}
+                        </p>
+                        <div className="results-list">
+                            {tickers.map((tk) => {
+                                const r = annualizedReturns[tk];
+                                if (!r) return null;
+                                return (
+                                    <div key={tk} className="result-card">
+                                        <div className="result-ticker">{tk}</div>
+                                        <div className="result-rows">
+                                            <div className="result-row">
+                                                <span className="result-label">Avg Log Return</span>
+                                                <span className={`result-value ${r.avgLogReturn >= 0 ? "positive" : "negative"}`}>
+                                                    {(Math.exp(r.avgLogReturn) - 1) * 100 >= 0 ? "+" : ""}
+                                                    {((Math.exp(r.avgLogReturn) - 1) * 100).toFixed(4)}%
+                                                </span>
+                                            </div>
+                                            <div className="result-row">
+                                                <span className="result-label">Annualized</span>
+                                                <span className={`result-value result-annualized ${r.annualized >= 0 ? "positive" : "negative"}`}>
+                                                    {(Math.exp(r.annualized) - 1) * 100 >= 0 ? "+" : ""}
+                                                    {((Math.exp(r.annualized) - 1) * 100).toFixed(2)}%
+                                                </span>
+                                            </div>
+                                            <div className="result-row">
+                                                <span className="result-label">Periods</span>
+                                                <span className="result-value">{r.periods}</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                );
+                            })}
                         </div>
-
-                        <div className="pagination">
-                            <div className="page-size">
-                                <label>Rows:</label>
-                                <select
-                                    value={pageSize}
-                                    onChange={(e) => {
-                                        setPageSize(Number(e.target.value));
-                                        setPage(1);
-                                    }}
-                                >
-                                    {ROWS_OPTIONS.map((n) => (
-                                        <option key={n} value={n}>
-                                            {n}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-
-                            <div className="info">
-                                {(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, sorted.length)} of {sorted.length} rows
-                            </div>
-
-                            <div className="controls">
-                                <button onClick={() => setPage(1)} disabled={currentPage <= 1} title="First">
-                                    «
-                                </button>
-                                <button onClick={() => setPage((p) => p - 1)} disabled={currentPage <= 1} title="Previous">
-                                    ‹
-                                </button>
-                                {pageNumbers.map((n, i) =>
-                                    n === "..." ? (
-                                        <span key={`dots-${i}`} style={{ color: "var(--text-muted)", padding: "0 4px" }}>
-                                            …
-                                        </span>
-                                    ) : (
-                                        <button key={n} className={n === currentPage ? "active" : ""} onClick={() => setPage(n)}>
-                                            {n}
-                                        </button>
-                                    ),
-                                )}
-                                <button onClick={() => setPage((p) => p + 1)} disabled={currentPage >= totalPages} title="Next">
-                                    ›
-                                </button>
-                                <button onClick={() => setPage(totalPages)} disabled={currentPage >= totalPages} title="Last">
-                                    »
-                                </button>
-                            </div>
-                        </div>
-                    </>
+                    </div>
                 )}
             </div>
         </div>
     );
-}
-
-function getChange(row, allData) {
-    const tickerData = allData.filter((r) => r.ticker === row.ticker).sort((a, b) => a.date.localeCompare(b.date));
-    const idx = tickerData.findIndex((r) => r.date === row.date);
-    if (idx <= 0) return 0;
-    const prev = tickerData[idx - 1].adjClose;
-    return ((row.adjClose - prev) / prev) * 100;
 }
 
 function getPageNumbers(current, total) {

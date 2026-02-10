@@ -1,0 +1,7 @@
+input:
+programically fetch historical data from tickers, only need dates and ajusted close columns
+
+
+process:
+
+output:
